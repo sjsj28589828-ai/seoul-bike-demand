@@ -107,8 +107,11 @@ def ask_holiday():
         print("Holiday 또는 No Holiday 중 하나를 그대로 입력해 주세요.")
 
 
-def predict_rentals(model, input_columns):
-    """사용자 입력을 학습 때와 같은 열 이름과 순서로 만들어 예측합니다."""
+def collect_condition(model, input_columns, condition_name=None):
+    """공통 입력 검증을 거쳐 한 조건의 입력값과 예측값을 반환합니다."""
+    if condition_name is not None:
+        print(f"\n{condition_name} 입력")
+
     selected_date = ask_date()
     hour = ask_integer("시간 (0~23시): ", 0, 23)
     temperature = ask_number("기온 (°C): ")
@@ -119,6 +122,16 @@ def predict_rentals(model, input_columns):
     holiday = ask_holiday()
 
     # 월과 요일은 날짜에서 계산하며, 요일 번호는 학습 코드처럼 월요일=0입니다.
+    condition = {
+        "date": selected_date,
+        "hour": hour,
+        "temperature": temperature,
+        "humidity": humidity,
+        "wind_speed": wind_speed,
+        "rainfall": rainfall,
+        "snowfall": snowfall,
+        "holiday": holiday,
+    }
     input_values = {
         "Hour": hour,
         "Month": selected_date.month,
@@ -137,8 +150,13 @@ def predict_rentals(model, input_columns):
         columns=input_columns,
     )
     predicted_count = float(model.predict(input_row)[0])
-    approximate_count = max(0, round(predicted_count))
+    return condition, predicted_count
 
+
+def predict_rentals(model, input_columns):
+    """조건 하나의 예상 시간당 대여량을 출력합니다."""
+    _, predicted_count = collect_condition(model, input_columns)
+    approximate_count = max(0, round(predicted_count))
     print(
         f"입력 조건에서 예상되는 시간당 대여 건수: 약 {approximate_count}건"
     )
@@ -148,8 +166,77 @@ def predict_rentals(model, input_columns):
     )
 
 
+def compare_conditions(model, input_columns):
+    """두 조건의 입력과 예측을 나란히 보여 주고 원시 예측값으로 차이를 계산합니다."""
+    condition_a, prediction_a = collect_condition(
+        model, input_columns, "조건 A"
+    )
+    condition_b, prediction_b = collect_condition(
+        model, input_columns, "조건 B"
+    )
+
+    comparison_rows = [
+        ("날짜", condition_a["date"].isoformat(), condition_b["date"].isoformat()),
+        ("시간", f"{condition_a['hour']}시", f"{condition_b['hour']}시"),
+        (
+            "기온",
+            f"{condition_a['temperature']:g} °C",
+            f"{condition_b['temperature']:g} °C",
+        ),
+        (
+            "습도",
+            f"{condition_a['humidity']:g}%",
+            f"{condition_b['humidity']:g}%",
+        ),
+        (
+            "풍속",
+            f"{condition_a['wind_speed']:g} m/s",
+            f"{condition_b['wind_speed']:g} m/s",
+        ),
+        (
+            "강수량",
+            f"{condition_a['rainfall']:g} mm",
+            f"{condition_b['rainfall']:g} mm",
+        ),
+        (
+            "적설량",
+            f"{condition_a['snowfall']:g} cm",
+            f"{condition_b['snowfall']:g} cm",
+        ),
+        ("휴일 여부", condition_a["holiday"], condition_b["holiday"]),
+        (
+            "예상 시간당 대여량",
+            f"약 {max(0, round(prediction_a))}건",
+            f"약 {max(0, round(prediction_b))}건",
+        ),
+    ]
+
+    print("\n조건별 예상 대여량 비교")
+    print(f"{'항목':<22} | {'조건 A':^22} | {'조건 B':^22}")
+    print("-" * 74)
+    for label, value_a, value_b in comparison_rows:
+        print(f"{label:<22} | {value_a:^22} | {value_b:^22}")
+
+    # 표시용 반올림 전 예측값으로 B-A 차이를 계산합니다.
+    difference = prediction_b - prediction_a
+    if difference > 0:
+        print(f"\n조건 B가 조건 A보다 약 {difference:.2f}건 높게 예상됩니다.")
+    elif difference < 0:
+        print(
+            f"\n조건 B가 조건 A보다 약 {abs(difference):.2f}건 "
+            "낮게 예상됩니다."
+        )
+    else:
+        print("\n예상 차이: 0건 (두 조건의 예상 대여량이 같습니다.)")
+
+    print(
+        "안내: 이는 조건별 예측 비교이며, 특정 날씨가 변화를 일으켰다는 "
+        "인과관계를 증명하지 않습니다."
+    )
+
+
 def main():
-    """모델을 한 번 불러오고, 예측과 종료 메뉴를 반복해서 제공합니다."""
+    """모델을 한 번 불러오고 예측·비교·종료 메뉴를 반복해서 제공합니다."""
     model, input_columns = load_model_and_columns()
     if model is None:
         return
@@ -157,16 +244,19 @@ def main():
     while True:
         print("\n메뉴")
         print("1. 대여량 예측")
+        print("2. 두 조건 비교")
         print("0. 종료")
         choice = input("메뉴 선택: ").strip()
 
         if choice == "1":
             predict_rentals(model, input_columns)
+        elif choice == "2":
+            compare_conditions(model, input_columns)
         elif choice == "0":
             print("프로그램을 종료합니다.")
             return
         else:
-            print("1 또는 0을 입력해 주세요.")
+            print("1, 2 또는 0을 입력해 주세요.")
 
 
 if __name__ == "__main__":
