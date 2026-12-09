@@ -1,0 +1,58 @@
+{
+  "target": "Rented Bike Count",
+  "selected_settings": {
+    "n_estimators": 300,
+    "max_depth": null,
+    "min_samples_leaf": 1,
+    "random_state": 42
+  },
+  "input_columns": [
+    "Hour",
+    "Month",
+    "Weekday",
+    "Temperature",
+    "Humidity(%)",
+    "Wind speed (m/s)",
+    "Rainfall(mm)",
+    "Snowfall (cm)",
+    "Holiday"
+  ],
+  "final_evaluation_metrics": {
+    "r2": 0.9202110299297364,
+    "mae": 112.21419209702661,
+    "rmse": 180.85893482611203
+  },
+  "data_split": {
+    "method": "GroupShuffleSplit grouped by Date",
+    "random_state": 42,
+    "target_proportions_by_date": {
+      "train": 0.6,
+      "validation": 0.2,
+      "final_evaluation": 0.2
+    },
+    "actual_date_counts": {
+      "train": 211,
+      "validation": 71,
+      "final_evaluation": 71
+    },
+    "actual_row_counts": {
+      "train": 5057,
+      "validation": 1704,
+      "train_plus_validation": 6761,
+      "final_evaluation": 1704
+    },
+    "details": [
+      "최종평가 날짜 20%를 먼저 분리했습니다.",
+      "남은 날짜에서 검증용 25%를 분리해 전체의 약 20%로 구성했습니다.",
+      "최종 모델은 학습 및 검증 데이터를 합쳐 학습했습니다.",
+      "최종평가 데이터는 지표 계산에만 사용했습니다."
+    ]
+  },
+  "package_versions": {
+    "python": "3.14.6",
+    "pandas": "3.1.2",
+    "numpy": "2.5.5",
+    "scikit_learn": "1.9.1",
+    "joblib": "1.6.0"
+  }
+}

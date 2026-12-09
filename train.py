@@ -1,6 +1,11 @@
+import json
+import sys
 from pathlib import Path
 
+import joblib
+import numpy as np
 import pandas as pd
+import sklearn
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression
@@ -140,8 +145,159 @@ for model_name, model in models.items():
 comparison = pd.DataFrame(comparison_rows)
 comparison.to_csv(project_dir / "model_comparison.csv", index=False)
 
+# 랜덤 포레스트의 하이퍼파라미터 조합 8개를 같은 학습/검증 데이터로 비교합니다.
+tuning_rows = []
+for n_estimators in [100, 300]:
+    for max_depth in [None, 20]:
+        for min_samples_leaf in [1, 2]:
+            tuned_model = RandomForestRegressor(
+                n_estimators=n_estimators,
+                max_depth=max_depth,
+                min_samples_leaf=min_samples_leaf,
+                random_state=42,
+            )
+            tuned_pipeline = Pipeline(
+                steps=[
+                    ("preprocessor", make_preprocessor()),
+                    ("model", tuned_model),
+                ]
+            )
+
+            # 각 조합은 학습 데이터로만 학습하고 검증 데이터에서 점수를 계산합니다.
+            tuned_pipeline.fit(X_train, y_train)
+            tuned_predictions = tuned_pipeline.predict(X_validation)
+            tuning_rows.append(
+                {
+                    "n_estimators": n_estimators,
+                    "max_depth": "None" if max_depth is None else max_depth,
+                    "min_samples_leaf": min_samples_leaf,
+                    "Validation R2": r2_score(y_validation, tuned_predictions),
+                    "Validation MAE": mean_absolute_error(
+                        y_validation, tuned_predictions
+                    ),
+                    "Validation RMSE": mean_squared_error(
+                        y_validation, tuned_predictions
+                    )
+                    ** 0.5,
+                }
+            )
+
+# 8개 조합의 검증 결과를 저장하고, 기본 랜덤 포레스트와 최고 설정을 비교합니다.
+tuning_results = pd.DataFrame(tuning_rows)
+tuning_results.to_csv(project_dir / "tuning_results.csv", index=False)
+best_tuning = tuning_results.loc[tuning_results["Validation R2"].idxmax()]
+baseline_random_forest = comparison.loc[
+    comparison["Model"] == "랜덤 포레스트 회귀"
+].iloc[0]
+
 print("검증 데이터 모델 비교 결과:")
 print(comparison.to_string(index=False, float_format=lambda value: f"{value:.4f}"))
+print("\n랜덤 포레스트 하이퍼파라미터 비교 결과:")
+print(
+    tuning_results.to_string(
+        index=False, float_format=lambda value: f"{value:.4f}"
+    )
+)
+print("\n검증 R² 기준 최고 튜닝 설정:")
+print(
+    f"n_estimators={int(best_tuning['n_estimators'])}, "
+    f"max_depth={best_tuning['max_depth']}, "
+    f"min_samples_leaf={int(best_tuning['min_samples_leaf'])}, "
+    f"R²={best_tuning['Validation R2']:.4f}"
+)
+if best_tuning["Validation R2"] > baseline_random_forest["Validation R2"]:
+    print("기본 랜덤 포레스트보다 좋아 튜닝 설정을 선택합니다.")
+else:
+    print("기본 랜덤 포레스트가 같거나 더 좋아 기본 설정을 선택합니다.")
 print("\n학습/검증/최종평가 행 수:")
 print(f"{len(X_train)} / {len(X_validation)} / {len(final_indices)}")
 print("비교 결과를 model_comparison.csv에 저장했습니다.")
+print("튜닝 결과를 tuning_results.csv에 저장했습니다.")
+
+# 검증 결과로 확정한 설정을 학습 데이터와 검증 데이터에 합쳐 다시 학습합니다.
+X_train_validation = features.iloc[train_validation_indices]
+y_train_validation = target.iloc[train_validation_indices]
+X_final = features.iloc[final_indices]
+y_final = target.iloc[final_indices]
+
+selected_settings = {
+    "n_estimators": 300,
+    "max_depth": None,
+    "min_samples_leaf": 1,
+    "random_state": 42,
+}
+final_pipeline = Pipeline(
+    steps=[
+        ("preprocessor", make_preprocessor()),
+        ("model", RandomForestRegressor(**selected_settings)),
+    ]
+)
+final_pipeline.fit(X_train_validation, y_train_validation)
+
+# 설정 선택에는 사용하지 않은 최종평가 세트의 성능을 한 번 계산합니다.
+final_predictions = final_pipeline.predict(X_final)
+final_metrics = {
+    "r2": r2_score(y_final, final_predictions),
+    "mae": mean_absolute_error(y_final, final_predictions),
+    "rmse": mean_squared_error(y_final, final_predictions) ** 0.5,
+}
+
+# 전처리와 모델이 함께 들어 있는 파이프라인을 저장합니다.
+models_dir = project_dir / "models"
+models_dir.mkdir(exist_ok=True)
+joblib.dump(final_pipeline, models_dir / "bike_model.joblib", compress=3)
+
+# 실행에 사용한 최종 설정, 입력 항목, 분할 방식, 버전을 JSON으로 기록합니다.
+date_counts = {
+    "train": int(dates.iloc[train_indices].nunique()),
+    "validation": int(dates.iloc[validation_indices].nunique()),
+    "final_evaluation": int(dates.iloc[final_indices].nunique()),
+}
+row_counts = {
+    "train": len(X_train),
+    "validation": len(X_validation),
+    "train_plus_validation": len(X_train_validation),
+    "final_evaluation": len(X_final),
+}
+model_info = {
+    "target": "Rented Bike Count",
+    "selected_settings": selected_settings,
+    "input_columns": features.columns.tolist(),
+    "final_evaluation_metrics": final_metrics,
+    "data_split": {
+        "method": "GroupShuffleSplit grouped by Date",
+        "random_state": 42,
+        "target_proportions_by_date": {
+            "train": 0.60,
+            "validation": 0.20,
+            "final_evaluation": 0.20,
+        },
+        "actual_date_counts": date_counts,
+        "actual_row_counts": row_counts,
+        "details": [
+            "최종평가 날짜 20%를 먼저 분리했습니다.",
+            "남은 날짜에서 검증용 25%를 분리해 전체의 약 20%로 구성했습니다.",
+            "최종 모델은 학습 및 검증 데이터를 합쳐 학습했습니다.",
+            "최종평가 데이터는 지표 계산에만 사용했습니다.",
+        ],
+    },
+    "package_versions": {
+        "python": sys.version.split()[0],
+        "pandas": pd.__version__,
+        "numpy": np.__version__,
+        "scikit_learn": sklearn.__version__,
+        "joblib": joblib.__version__,
+    },
+}
+with (project_dir / "model_info.json").open("w", encoding="utf-8") as info_file:
+    json.dump(model_info, info_file, ensure_ascii=False, indent=2)
+
+print("\n확정 설정으로 재학습한 최종평가 결과:")
+print(
+    f"R²={final_metrics['r2']:.4f}, "
+    f"MAE={final_metrics['mae']:.4f}, "
+    f"RMSE={final_metrics['rmse']:.4f}"
+)
+print(f"선택 설정: {selected_settings}")
+print("모델을 models/bike_model.joblib에 저장했습니다.")
+print("평가 결과와 모델 정보를 model_info.json에 저장했습니다.")
