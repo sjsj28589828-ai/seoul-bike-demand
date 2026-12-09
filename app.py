@@ -107,13 +107,13 @@ def ask_holiday():
         print("Holiday 또는 No Holiday 중 하나를 그대로 입력해 주세요.")
 
 
-def collect_condition(model, input_columns, condition_name=None):
-    """공통 입력 검증을 거쳐 한 조건의 입력값과 예측값을 반환합니다."""
+def collect_condition(condition_name=None, ask_for_hour=True):
+    """공통 입력 검증을 거쳐 예측 조건을 수집합니다."""
     if condition_name is not None:
         print(f"\n{condition_name} 입력")
 
     selected_date = ask_date()
-    hour = ask_integer("시간 (0~23시): ", 0, 23)
+    hour = ask_integer("시간 (0~23시): ", 0, 23) if ask_for_hour else None
     temperature = ask_number("기온 (°C): ")
     humidity = ask_number("습도 (0~100%): ", minimum=0, maximum=100)
     wind_speed = ask_number("풍속 (m/s, 0 이상): ", minimum=0)
@@ -132,30 +132,40 @@ def collect_condition(model, input_columns, condition_name=None):
         "snowfall": snowfall,
         "holiday": holiday,
     }
-    input_values = {
-        "Hour": hour,
-        "Month": selected_date.month,
-        "Weekday": selected_date.weekday(),
-        "Temperature": temperature,
-        "Humidity(%)": humidity,
-        "Wind speed (m/s)": wind_speed,
-        "Rainfall(mm)": rainfall,
-        "Snowfall (cm)": snowfall,
-        "Holiday": holiday,
-    }
+    return condition
 
-    # model_info.json에 적힌 열 이름과 순서 그대로 한 행의 표를 만듭니다.
-    input_row = pd.DataFrame(
-        [[input_values[column] for column in input_columns]],
-        columns=input_columns,
-    )
-    predicted_count = float(model.predict(input_row)[0])
-    return condition, predicted_count
+
+def make_input_frame(condition, input_columns, hours):
+    """조건 정보와 시간 목록을 모델 입력 열 이름·순서에 맞춘 표로 만듭니다."""
+    rows = []
+    for hour in hours:
+        input_values = {
+            "Hour": hour,
+            "Month": condition["date"].month,
+            "Weekday": condition["date"].weekday(),
+            "Temperature": condition["temperature"],
+            "Humidity(%)": condition["humidity"],
+            "Wind speed (m/s)": condition["wind_speed"],
+            "Rainfall(mm)": condition["rainfall"],
+            "Snowfall (cm)": condition["snowfall"],
+            "Holiday": condition["holiday"],
+        }
+        rows.append([input_values[column] for column in input_columns])
+    return pd.DataFrame(rows, columns=input_columns)
+
+
+def predict_condition(model, condition, input_columns, hours):
+    """한 조건을 하나 이상의 시간대에 대해 예측하고 원시 값을 반환합니다."""
+    input_frame = make_input_frame(condition, input_columns, hours)
+    return [float(value) for value in model.predict(input_frame)]
 
 
 def predict_rentals(model, input_columns):
     """조건 하나의 예상 시간당 대여량을 출력합니다."""
-    _, predicted_count = collect_condition(model, input_columns)
+    condition = collect_condition()
+    predicted_count = predict_condition(
+        model, condition, input_columns, [condition["hour"]]
+    )[0]
     approximate_count = max(0, round(predicted_count))
     print(
         f"입력 조건에서 예상되는 시간당 대여 건수: 약 {approximate_count}건"
@@ -168,12 +178,14 @@ def predict_rentals(model, input_columns):
 
 def compare_conditions(model, input_columns):
     """두 조건의 입력과 예측을 나란히 보여 주고 원시 예측값으로 차이를 계산합니다."""
-    condition_a, prediction_a = collect_condition(
-        model, input_columns, "조건 A"
-    )
-    condition_b, prediction_b = collect_condition(
-        model, input_columns, "조건 B"
-    )
+    condition_a = collect_condition("조건 A")
+    condition_b = collect_condition("조건 B")
+    prediction_a = predict_condition(
+        model, condition_a, input_columns, [condition_a["hour"]]
+    )[0]
+    prediction_b = predict_condition(
+        model, condition_b, input_columns, [condition_b["hour"]]
+    )[0]
 
     comparison_rows = [
         ("날짜", condition_a["date"].isoformat(), condition_b["date"].isoformat()),
@@ -235,8 +247,42 @@ def compare_conditions(model, input_columns):
     )
 
 
+def analyze_hourly_demand(model, input_columns):
+    """날짜와 날씨를 고정하고 0시부터 23시까지의 예측을 비교합니다."""
+    condition = collect_condition("시간대별 수요 분석", ask_for_hour=False)
+    hours = list(range(24))
+    predictions = predict_condition(model, condition, input_columns, hours)
+
+    print("\n시간 / 예상 대여 건수")
+    print("시간 | 예상 대여 건수")
+    print("-" * 24)
+    for hour, prediction in zip(hours, predictions):
+        print(f"{hour:>2}시  | 약 {max(0, round(prediction))}건")
+
+    highest_prediction = max(predictions)
+    lowest_prediction = min(predictions)
+    highest_hours = [
+        hour
+        for hour, prediction in zip(hours, predictions)
+        if math.isclose(prediction, highest_prediction, rel_tol=0, abs_tol=1e-9)
+    ]
+    lowest_hours = [
+        hour
+        for hour, prediction in zip(hours, predictions)
+        if math.isclose(prediction, lowest_prediction, rel_tol=0, abs_tol=1e-9)
+    ]
+    highest_labels = ", ".join(f"{hour}시" for hour in highest_hours)
+    lowest_labels = ", ".join(f"{hour}시" for hour in lowest_hours)
+    print(f"\n예측이 가장 높은 시간: {highest_labels}")
+    print(f"예측이 가장 낮은 시간: {lowest_labels}")
+    print(
+        "안내: 모든 시간에 같은 날씨를 가정한 조건별 비교이며, "
+        "실제 시간별 기상 변화나 대여소 재고를 반영하지 않습니다."
+    )
+
+
 def main():
-    """모델을 한 번 불러오고 예측·비교·종료 메뉴를 반복해서 제공합니다."""
+    """모델을 한 번 불러오고 예측·비교·분석 메뉴를 반복해서 제공합니다."""
     model, input_columns = load_model_and_columns()
     if model is None:
         return
@@ -245,6 +291,7 @@ def main():
         print("\n메뉴")
         print("1. 대여량 예측")
         print("2. 두 조건 비교")
+        print("3. 시간대별 수요 분석")
         print("0. 종료")
         choice = input("메뉴 선택: ").strip()
 
@@ -252,11 +299,13 @@ def main():
             predict_rentals(model, input_columns)
         elif choice == "2":
             compare_conditions(model, input_columns)
+        elif choice == "3":
+            analyze_hourly_demand(model, input_columns)
         elif choice == "0":
             print("프로그램을 종료합니다.")
             return
         else:
-            print("1, 2 또는 0을 입력해 주세요.")
+            print("1, 2, 3 또는 0을 입력해 주세요.")
 
 
 if __name__ == "__main__":
