@@ -2,9 +2,9 @@ import json
 import sys
 from pathlib import Path
 
-import joblib
-import numpy as np
-import pandas as pd
+import joblib    # 학습한 모델을 파일로 저장하거나 불러오는 도구
+import numpy as np   # 수치 계산을 위한 라이브러리 보통 np라고 줄여서부름
+import pandas as pd  # 데이터 분석을 위한 라이브러리, 보통 pd라고 줄여서 부름
 import sklearn
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
@@ -17,20 +17,21 @@ from sklearn.tree import DecisionTreeRegressor
 from sklearn.ensemble import RandomForestRegressor
 
 
-# 이 파일과 같은 폴더에 있는 원본 CSV를 읽습니다.
+# train.py가 있는 폴더에서 자전거 CSV를 찾아 읽고 data에 저장한다.
+# 파일의 문자가 올바르게 읽히도록 latin1 인코딩을 지정한다.
 project_dir = Path(__file__).parent
 data = pd.read_csv(project_dir / "SeoulBikeData.csv", encoding="latin1")
 
-# 대여 서비스가 운영된 시간의 데이터만 남깁니다.
+# 대여 서비스가 운영된 시간의 데이터만 남긴다.
 data = data.loc[data["Functioning Day"] == "Yes"].copy()
 
-# 날짜는 일/월/연도 순서로 읽고, 월요일은 0부터 요일 번호를 만듭니다.
+# 날짜는 일/월/연도 순서로 읽고, 월요일은 0부터 요일 번호를 만든다.
 dates = pd.to_datetime(data["Date"], format="%d/%m/%Y")
 temperature_column = next(
     column for column in data.columns if column.startswith("Temperature(")
 )
 
-# 날짜에서 월과 요일을 만들고, 요청한 입력 항목만 선택합니다.
+# 날짜에서 월과 요일을 만들고, 요청한 입력 항목만 선택한다.
 features = pd.DataFrame(
     {
         "Hour": data["Hour"],
@@ -46,8 +47,8 @@ features = pd.DataFrame(
 )
 target = data["Rented Bike Count"]
 
-# 날짜를 그룹으로 나누어 같은 날짜의 기록이 여러 세트에 섞이지 않게 합니다.
-# 먼저 최종평가용 날짜 20%를 분리하고, 나머지에서 검증용 25%를 분리합니다.
+# 날짜를 그룹으로 나누어 같은 날짜의 기록이 여러 세트에 섞이지 않게 한다.
+# 먼저 최종평가용 날짜 20%를 분리하고, 나머지에서 검증용 25%를 분리한다.
 date_splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
 train_validation_indices, final_indices = next(
     date_splitter.split(features, target, groups=dates)
@@ -76,7 +77,7 @@ y_train = target.iloc[train_indices]
 X_validation = features.iloc[validation_indices]
 y_validation = target.iloc[validation_indices]
 
-# 숫자형 항목은 중앙값으로, 휴일 여부는 가장 자주 나오는 값으로 결측치를 채웁니다.
+# 숫자형 항목은 중앙값으로, 휴일 여부는 가장 자주 나오는 값으로 결측치를 채운다.
 numeric_features = [
     "Hour",
     "Month",
@@ -110,7 +111,7 @@ def make_preprocessor():
     )
 
 
-# 기본 설정의 세 회귀 모델을 검증 데이터에서 비교합니다.
+# 기본 설정의 세 회귀 모델을 검증 데이터에서 비교한다.
 models = {
     "선형 회귀": LinearRegression(),
     "의사결정트리 회귀": DecisionTreeRegressor(random_state=42),
@@ -123,7 +124,7 @@ for model_name, model in models.items():
         steps=[("preprocessor", make_preprocessor()), ("model", model)]
     )
 
-    # 파이프라인을 학습 데이터로만 학습하고 검증 데이터의 예측값을 구합니다.
+    # 파이프라인을 학습 데이터로만 학습하고 검증 데이터의 예측값을 구한다.
     model_pipeline.fit(X_train, y_train)
     validation_predictions = model_pipeline.predict(X_validation)
 
@@ -141,11 +142,11 @@ for model_name, model in models.items():
         }
     )
 
-# 검증 지표만 저장하고 출력합니다. 최종평가 데이터는 여기서 사용하지 않습니다.
+# 검증 지표만 저장하고 출력한다. 최종평가 데이터는 여기서 사용하지 않는다.
 comparison = pd.DataFrame(comparison_rows)
 comparison.to_csv(project_dir / "model_comparison.csv", index=False)
 
-# 랜덤 포레스트의 하이퍼파라미터 조합 8개를 같은 학습/검증 데이터로 비교합니다.
+# 랜덤 포레스트의 하이퍼파라미터 조합 8개를 같은 학습/검증 데이터로 비교한다.
 tuning_rows = []
 for n_estimators in [100, 300]:
     for max_depth in [None, 20]:
@@ -163,7 +164,7 @@ for n_estimators in [100, 300]:
                 ]
             )
 
-            # 각 조합은 학습 데이터로만 학습하고 검증 데이터에서 점수를 계산합니다.
+            # 각 조합은 학습 데이터로만 학습하고 검증 데이터에서 점수를 계산한다.
             tuned_pipeline.fit(X_train, y_train)
             tuned_predictions = tuned_pipeline.predict(X_validation)
             tuning_rows.append(
@@ -182,7 +183,7 @@ for n_estimators in [100, 300]:
                 }
             )
 
-# 8개 조합의 검증 결과를 저장하고, 기본 랜덤 포레스트와 최고 설정을 비교합니다.
+# 8개 조합의 검증 결과를 저장하고, 기본 랜덤 포레스트와 최고 설정을 비교한다.
 tuning_results = pd.DataFrame(tuning_rows)
 tuning_results.to_csv(project_dir / "tuning_results.csv", index=False)
 best_tuning = tuning_results.loc[tuning_results["Validation R2"].idxmax()]
@@ -214,7 +215,7 @@ print(f"{len(X_train)} / {len(X_validation)} / {len(final_indices)}")
 print("비교 결과를 model_comparison.csv에 저장했습니다.")
 print("튜닝 결과를 tuning_results.csv에 저장했습니다.")
 
-# 검증 결과로 확정한 설정을 학습 데이터와 검증 데이터에 합쳐 다시 학습합니다.
+# 검증 결과로 확정한 설정을 학습 데이터와 검증 데이터에 합쳐 다시 학습한다.
 X_train_validation = features.iloc[train_validation_indices]
 y_train_validation = target.iloc[train_validation_indices]
 X_final = features.iloc[final_indices]
@@ -234,7 +235,7 @@ final_pipeline = Pipeline(
 )
 final_pipeline.fit(X_train_validation, y_train_validation)
 
-# 설정 선택에는 사용하지 않은 최종평가 세트의 성능을 한 번 계산합니다.
+# 설정 선택에는 사용하지 않은 최종평가 세트의 성능을 한 번 계산한다.
 final_predictions = final_pipeline.predict(X_final)
 final_metrics = {
     "r2": r2_score(y_final, final_predictions),
@@ -242,12 +243,12 @@ final_metrics = {
     "rmse": mean_squared_error(y_final, final_predictions) ** 0.5,
 }
 
-# 전처리와 모델이 함께 들어 있는 파이프라인을 저장합니다.
+# 전처리와 모델이 함께 들어 있는 파이프라인을 저장한다.
 models_dir = project_dir / "models"
 models_dir.mkdir(exist_ok=True)
 joblib.dump(final_pipeline, models_dir / "bike_model.joblib", compress=3)
 
-# 실행에 사용한 최종 설정, 입력 항목, 분할 방식, 버전을 JSON으로 기록합니다.
+# 실행에 사용한 최종 설정, 입력 항목, 분할 방식, 버전을 JSON으로 기록한다.
 date_counts = {
     "train": int(dates.iloc[train_indices].nunique()),
     "validation": int(dates.iloc[validation_indices].nunique()),
